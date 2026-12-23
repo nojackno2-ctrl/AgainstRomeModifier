@@ -464,11 +464,7 @@ mod tests {
     #[test]
     fn placement_edits_disk_save_and_reload() {
         let mut store = fixture();
-        let map_root = std::env::temp_dir().join(format!(
-            "ar-placement-edits-disk-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let map_root = super::temp_fixture::dir("ar-placement-edits-disk");
         let data_dir = map_root.join("DATA");
         fs::create_dir_all(&data_dir).unwrap();
         store.root = data_dir.clone();
@@ -2122,11 +2118,7 @@ let compare = |s: &ObjectStore, stage: &str| assert_pools_match_frozen(s, "batch
     }
     fn rich_disk(label: &str) -> (PathBuf, ObjectStore) {
         let s = rich_fixture();
-        let root = std::env::temp_dir().join(format!(
-            "ar-placement-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
+        let root = super::temp_fixture::dir(&format!("ar-placement-{label}"));
         fs::create_dir_all(root.join("DATA")).unwrap();
         for (name, blob) in &s.pools {
             fs::write(root.join("DATA").join(format!("{name}.dat")), &blob.raw).unwrap();

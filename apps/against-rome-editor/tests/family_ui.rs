@@ -202,18 +202,7 @@ fn create_synthetic_fixture_map(dir: &Path) {
     fs::write(dir.join("DATA").join("engine.dat"), &engine).unwrap();
 }
 fn temp_fixture_dir(label: &str) -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let p = std::env::temp_dir().join(format!(
-        "ar-placement-test-{label}-{}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let _ = fs::remove_dir_all(&p);
-    p
+    temp_fixture::dir(&format!("ar-placement-test-{label}"))
 }
 
 fn fixture(label: &str) -> (PathBuf, ObjectStore) {
@@ -330,4 +319,9 @@ fn family_ui_select_root_tracks_validation() {
     let src = ui.select_root(&store, 0, None).unwrap();
     assert_eq!(ui.selected, Some((src.slot, src.uid)));
     assert!(!ui.take_store_changed());
+}
+
+#[cfg(test)]
+mod temp_fixture {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/temp_unique.rs"));
 }

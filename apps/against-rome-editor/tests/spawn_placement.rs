@@ -474,7 +474,7 @@ fn ground_height_follows_csharp_vertex_lookup() {
 // ---------------------------------------------------------------- panel logic over ScenarioUi
 
 fn scratch(tag: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("arm_spawn_ui_{tag}_{}", Uuid::new_v4().simple()));
+    let dir = temp_fixture::dir(&format!("arm_spawn_ui_{tag}"));
     std::fs::create_dir_all(dir.join("SCRIPT")).unwrap();
     std::fs::write(dir.join("SCRIPT/ak_level.bci"), against_rome_scenario::BciImage::idle().serialize()).unwrap();
     dir
@@ -482,7 +482,7 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// Fake game root with an alias catalog: `<root>/MAPS/CUSTOM` (map) + `SYSTEM/CLAK/cl_scint.ini`.
 fn scratch_game(tag: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("arm_spawn_game_{tag}_{}", Uuid::new_v4().simple()));
+    let root = temp_fixture::dir(&format!("arm_spawn_game_{tag}"));
     let map = root.join("MAPS").join("CUSTOM");
     std::fs::create_dir_all(map.join("SCRIPT")).unwrap();
     std::fs::write(map.join("SCRIPT/ak_level.bci"), against_rome_scenario::BciImage::idle().serialize()).unwrap();
@@ -829,4 +829,9 @@ fn panel_and_overlay_render_headless_and_shortcuts_act_on_the_active_panel() {
     assert_eq!(f.scenario.document().spawns.len(), 1);
     f.ui.rotate_next_placement(-45);
     assert_eq!(f.ui.placement_angle(), 315);
+}
+
+#[cfg(test)]
+mod temp_fixture {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/temp_unique.rs"));
 }

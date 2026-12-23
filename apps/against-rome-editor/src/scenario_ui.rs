@@ -3712,12 +3712,7 @@ mod tests {
         fs::remove_dir_all(p).unwrap();
     }
     fn scratch() -> PathBuf {
-        let p = std::env::temp_dir().join(format!(
-            "arm-scenario-ui-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        fs::create_dir(&p).unwrap();
-        p
+        crate::scenario_ui::temp_fixture::dir("arm-scenario-ui")
     }
     fn source() -> PathBuf {
         let p = scratch();
@@ -5475,4 +5470,9 @@ fn alias_combo(ui: &mut egui::Ui, alias: &mut String, names: &[String], en: bool
                 ui.selectable_value(alias, name.clone(), name);
             }
         });
+}
+
+#[cfg(test)]
+mod temp_fixture {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/temp_unique.rs"));
 }
