@@ -702,6 +702,45 @@ fn prebuilt_data_spawns_are_editable_and_unknown_aliases_survive_edits() {
 }
 
 #[test]
+fn native_group_refusal_is_bilingual_and_its_duplicate_first_advice_works() {
+    let mut f = Fixture::new("native_refusal");
+    let mut native = spawn("house", 1000.0, 1000.0, 0, 0, 0);
+    native.prebuilt = true;
+    native.raw_rotation = Some(0.0);
+    f.scenario.apply_spawns(vec![native.clone()]).unwrap();
+    f.sync();
+    let cx = |lang| SpawnContext { lang, heights: None, vertex_size: 0, height_step: 4.0, read_only: false };
+    for (lang, team, direction, advice) in [
+        (Language::English, "their team cannot", "their direction cannot", "Duplicate the object first"),
+        (Language::TraditionalChinese, "變更隊伍", "變更方向", "複製選取"),
+    ] {
+        f.ui.select_all();
+        f.ui.apply_batch(&mut f.scenario, &cx(lang), Some(2), None);
+        let (text, error) = f.ui.status();
+        assert!(error && text.contains(team) && text.contains(advice), "{text}");
+        f.ui.apply_batch(&mut f.scenario, &cx(lang), None, Some(90.0));
+        let (text, error) = f.ui.status();
+        assert!(error && text.contains(direction) && text.contains(advice), "{text}");
+        f.ui.rotate_selected(&mut f.scenario, &cx(lang), 45);
+        let (text, error) = f.ui.status();
+        assert!(error && text.contains(direction) && text.contains(advice), "{text}");
+        assert_eq!(text.is_ascii(), lang == Language::English, "{text}");
+    }
+    assert_eq!(f.scenario.document().spawns, vec![native.clone()], "refusals change nothing");
+
+    // 依提示先複製，副本即可變更隊伍與方向，原物件不變。
+    f.ui.select_all();
+    f.ui.duplicate_selected(&mut f.scenario, &cx(Language::English));
+    f.sync();
+    f.ui.apply_batch(&mut f.scenario, &cx(Language::English), Some(2), Some(90.0));
+    assert!(!f.ui.status().1, "{}", f.ui.status().0);
+    let spawns = &f.scenario.document().spawns;
+    assert_eq!(spawns.len(), 2);
+    assert_eq!(spawns[0], native);
+    assert_eq!((spawns[1].team, spawns[1].angle), (2, 90));
+}
+
+#[test]
 fn external_document_changes_reload_the_session_and_save_accepts_it() {
     let mut f = Fixture::at(scratch_game("save"));
     f.place("BauRomHaus", (2, 2));

@@ -300,6 +300,15 @@ fn error_text(lang: AppLanguage, error: &PlacementError, out_of_range: (&'static
         )
         .to_string(),
         PlacementError::OutOfRange(_) => tr(lang, out_of_range.0, out_of_range.1).to_string(),
+        PlacementError::InvalidOperation(m) if m.contains("原生群組") => {
+            let team = m.contains("隊伍");
+            let (en, zh) = if team { ("team", "隊伍") } else { ("direction", "方向") };
+            if lang == AppLanguage::English {
+                format!("Native group objects can only be moved; their {en} cannot be changed in place. Duplicate the object first, then change the {en} of the copy. Nothing was changed.")
+            } else {
+                format!("原生群組物件僅支援平移，無法就地變更{zh}。請先按「複製選取」，再變更副本的{zh}；未做任何變更。")
+            }
+        }
         other => other.to_string(),
     }
 }

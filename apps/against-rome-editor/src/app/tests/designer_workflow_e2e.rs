@@ -754,6 +754,41 @@ fn packaging_temp_map_zip_payload_hashes_and_safe_default_directory() {
 }
 
 #[test]
+fn packaging_read_back_failure_is_an_error_in_both_languages() {
+    use against_rome_packaging::exporter::ModBundleExporter;
+
+    let root = workflow_fixture("packaging_read_back");
+    let mut app = wizard_map(&root, 5, false);
+    let map = app.loaded_map_path.clone().unwrap();
+    let panel = &mut app.packaging;
+    panel.map_dir_input = map.to_string_lossy().into_owned();
+    panel.generate_thumbnail = false;
+    for (english, expected) in [(true, "read-back verification failed"), (false, "讀回驗證失敗")] {
+        let zip = root.join(format!("read-back-{english}.zip"));
+        panel.english = english;
+        panel.output_zip_input = zip.to_string_lossy().into_owned();
+        panel.last_export_result = None;
+        // 模擬寫出後檔案遭截斷，再執行真正的讀回驗證。
+        let error = panel
+            .run_export_with(|path| {
+                let bytes = std::fs::read(path)?;
+                std::fs::write(path, &bytes[..bytes.len() / 2])?;
+                ModBundleExporter::verify_zip(path)
+            })
+            .unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert_eq!(panel.status_message, error);
+        assert!(panel.status_is_error);
+        assert!(panel.last_export_result.is_none(), "damaged ZIP must not be presented as a result");
+
+        std::fs::remove_file(&zip).unwrap();
+        panel.run_export().unwrap();
+        assert!(!panel.status_is_error && panel.last_export_result.is_some());
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn packaging_export_rejects_source_and_game_maps_destinations_but_allows_external_zip() {
     use against_rome_packaging::exporter::ModBundleExporter;
 
@@ -774,7 +809,7 @@ fn packaging_export_rejects_source_and_game_maps_destinations_but_allows_externa
     assert!(!nested_target.exists());
     assert!(!map.join("nested").exists(), "rejected export must not create directories or temp files");
     assert!(app.packaging.status_is_error);
-    assert!(app.packaging.status_message.contains("source map"));
+    assert!(app.packaging.status_message.contains("來源地圖"));
     assert_eq!(map_bytes(&map), before);
 
     let maps_dir = root.join("MAPS");
@@ -788,7 +823,7 @@ fn packaging_export_rejects_source_and_game_maps_destinations_but_allows_externa
     app.process_packaging_export_request();
     assert!(!game_maps_target.exists());
     assert!(app.packaging.status_is_error);
-    assert!(app.packaging.status_message.contains("game MAPS"));
+    assert!(app.packaging.status_message.contains("遊戲 MAPS"));
     let maps_entries_after: std::collections::BTreeSet<_> = std::fs::read_dir(&maps_dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name())

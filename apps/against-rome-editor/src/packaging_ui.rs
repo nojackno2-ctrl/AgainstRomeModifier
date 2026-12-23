@@ -436,6 +436,14 @@ impl PackagingUi {
     }
 
     pub(crate) fn run_export(&mut self) -> Result<(), String> {
+        self.run_export_with(ModBundleExporter::verify_zip)
+    }
+
+    /// `verify` reads the finished ZIP back; tests inject one that sees a damaged file.
+    pub(crate) fn run_export_with<T>(
+        &mut self,
+        verify: impl FnOnce(&Path) -> std::io::Result<T>,
+    ) -> Result<(), String> {
         let dir = Path::new(self.map_dir_input.trim());
         let zip = Path::new(self.output_zip_input.trim());
 
@@ -461,7 +469,7 @@ impl PackagingUi {
             return Err(msg);
         }
 
-        if let Err(reason) = validate_export_destination(dir, zip) {
+        if let Err(reason) = validate_export_destination(dir, zip, self.english) {
             let msg = if self.english {
                 format!("Unsafe ZIP export destination: {reason}")
             } else {
@@ -486,7 +494,7 @@ impl PackagingUi {
             Ok(result) => {
                 // Read the finished ZIP back (archive invariants + SHA-256 of every payload) so a
                 // truncated or corrupt write is never reported as a good package.
-                if let Err(e) = ModBundleExporter::verify_zip(Path::new(&result.output_zip_path)) {
+                if let Err(e) = verify(Path::new(&result.output_zip_path)) {
                     let msg = if self.english {
                         format!(
                             "Export wrote {} but read-back verification failed: {e}. Do not distribute this ZIP; export again.",
@@ -1489,32 +1497,55 @@ impl PackagingUi {
 
 /// Resolves a path through existing symlinks/junctions while allowing missing trailing
 /// components, then rejects ZIP destinations within the source map or game MAPS tree.
-fn validate_export_destination(source: &Path, destination: &Path) -> Result<(), String> {
+/// Refusal reasons are returned in the UI language selected by `english`.
+fn validate_export_destination(source: &Path, destination: &Path, english: bool) -> Result<(), String> {
+    let refuse = |zh: &'static str, en: &'static str| Err(tl(english, zh, en).to_string());
+    let unresolved = |zh: &'static str, en: &'static str| {
+        move |e: std::io::Error| {
+            if english {
+                format!("{en}: {e}")
+            } else {
+                format!("{zh}：{e}")
+            }
+        }
+    };
     if destination.is_dir() {
-        return Err("the ZIP path is an existing folder; enter a file name ending in .zip".to_string());
+        return refuse(
+            "ZIP 路徑是既有的資料夾；請輸入以 .zip 結尾的檔名",
+            "the ZIP path is an existing folder; enter a file name ending in .zip",
+        );
     }
     let is_zip = destination
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
     if !is_zip {
-        return Err("the file name must end in .zip, otherwise the package is not recognized as a ZIP".to_string());
+        return refuse(
+            "檔名必須以 .zip 結尾，否則套件不會被辨識為 ZIP",
+            "the file name must end in .zip, otherwise the package is not recognized as a ZIP",
+        );
     }
     let source = resolve_path_through_existing_ancestors(source)
-        .map_err(|e| format!("cannot resolve source map path: {e}"))?;
+        .map_err(unresolved("無法解析來源地圖路徑", "cannot resolve source map path"))?;
     let destination = resolve_path_through_existing_ancestors(destination)
-        .map_err(|e| format!("cannot resolve ZIP destination: {e}"))?;
+        .map_err(unresolved("無法解析 ZIP 目的地", "cannot resolve ZIP destination"))?;
 
     if destination.starts_with(&source) {
-        return Err("the ZIP must be outside the source map directory".to_string());
+        return refuse(
+            "ZIP 必須位於來源地圖資料夾之外",
+            "the ZIP must be outside the source map directory",
+        );
     }
     let game_root = against_rome_maps::detect_game_root(&destination, None)
         .or_else(|| against_rome_maps::detect_game_root(&source, None));
     if let Some(game_root) = game_root {
         let maps_dir = resolve_path_through_existing_ancestors(&game_root.join("MAPS"))
-            .map_err(|e| format!("cannot resolve game MAPS directory: {e}"))?;
+            .map_err(unresolved("無法解析遊戲 MAPS 資料夾", "cannot resolve game MAPS directory"))?;
         if destination.starts_with(&maps_dir) {
-            return Err("the ZIP must be outside the game MAPS directory".to_string());
+            return refuse(
+                "ZIP 必須位於遊戲 MAPS 資料夾之外",
+                "the ZIP must be outside the game MAPS directory",
+            );
         }
     }
     Ok(())
@@ -2150,8 +2181,29 @@ mod tests {
             assert!(err.contains("ZIP"), "{err}");
             assert!(ui.status_is_error);
         }
-        assert!(validate_export_destination(&map, &dir.join("OK.ZIP")).is_ok());
+        assert!(validate_export_destination(&map, &dir.join("OK.ZIP"), true).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_destination_reasons_follow_ui_language() {
+        let dir = crate::packaging_ui::temp_fixture::dir("ar_packaging_zip_lang");
+        let map = dir.join("MAPS").join("ENDL_007");
+        std::fs::create_dir_all(&map).unwrap();
+        std::fs::write(dir.join("Against_Rome.exe"), b"x").unwrap();
+        let folder = dir.join("out.zip");
+        std::fs::create_dir_all(&folder).unwrap();
+        for (bad, zh, en) in [
+            (folder, "既有的資料夾", "existing folder"),
+            (dir.join("pack.txt"), "必須以 .zip 結尾", "must end in .zip"),
+            (map.join("a.zip"), "來源地圖資料夾之外", "outside the source map directory"),
+            (dir.join("MAPS").join("a.zip"), "MAPS 資料夾之外", "outside the game MAPS directory"),
+        ] {
+            let chinese = validate_export_destination(&map, &bad, false).unwrap_err();
+            let english = validate_export_destination(&map, &bad, true).unwrap_err();
+            assert!(chinese.contains(zh), "{chinese}");
+            assert!(english.contains(en) && english.is_ascii(), "{english}");
+        }
     }
 
     #[test]
