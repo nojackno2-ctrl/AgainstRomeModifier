@@ -222,7 +222,7 @@
 #### ⚠️ 已知限制與尚待實機驗證項目 (Known Limitations / Not Yet Verified in Game)
 - **桌面操作與遊戲內實測**：近期的介面補強（筆刷試算與驗證、兩段式刪除事件、多選對齊、侵蝕選區摘要、對戰地圖精靈名稱驗證、測試前四項勾選、匯出預檢警告與讀回驗證等）皆已通過單元與無頭 UI 測試，但**尚未在實際桌面視窗與《Against Rome》遊戲本體內完成完整實機驗收**；存讀檔相容性亦尚待實測。
 - **地圖設定驗證**：`MapSettings::validate_bilingual` 已接到安全儲存（高度步進或水位無效時阻擋存檔），水位超過高度上限時顯示警告；尚未在桌面視窗與遊戲內實測。
-- **編譯環境備註**：若本機 Visual Studio 2026 安裝不完整導致 `link.exe` 缺失，需在 PowerShell 設定 `CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER` 指向 `rust-lld.exe` 與 `LIB` 路徑後再執行 `cargo` 指令（詳見 `AI_HANDOFF.md`）。
+- **編譯環境備註**：建置需要 Visual Studio 的 MSVC C++ 建置工具（`cl.exe`、`link.exe`）。若出現找不到 `link.exe`，請以 Visual Studio Installer 修復或安裝「使用 C++ 的桌面開發」工作負載。
 
 ### 3. 📖 技術文件 (Tech Doc)
 - 程式內嵌完整的技術文檔與逆向工程說明，涵蓋檔案格式結構、二進位補丁特徵碼、虛擬機字節碼（BCI）解析等深度細節。
