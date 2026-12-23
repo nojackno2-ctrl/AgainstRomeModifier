@@ -17,7 +17,7 @@
 - `textures_ui.rs`：測試用 ZIP 簽章的控制位元組改為 `\x` 跳脫（位元組相同），Git 不再視為二進位檔。
 - 測試暫存資料夾：`tests/support/temp_unique.rs` 改為測試執行緒結束時自動刪除（panic 也會），並改用於實測會殘留的測試。PC 上既有的殘留資料夾未清理。
 - 驗證（雲端 Linux，以 `x86_64-pc-windows-gnu` 目標在 wine 執行，屬輔助證據）：新測試在還原舊邏輯時失敗、修正後通過。整個工作區跑過一次：未通過者除環境差異外無其他（wine 不支援 junction、`cmd` 相關指令與絕對路徑判定；非 CRLF 簽出造成的固定檔比對；`feature_detection_complete_regressions` 在 wine 中卡住，未修改的 `d3a8d90` 也相同）。之後測試清理的修改只重跑受影響套件，暫存資料夾無殘留。
-- 正式 Windows／MSVC 結果以本分支「Rust rewrite」CI 為準；結果尚待記錄。
+- 正式 Windows／MSVC 結果（PR #11，提交 `dbab54c`，「Rust rewrite」run 51364860452）：全部步驟成功，包含先前一直被跳過的桌面建置、可攜套件發布、套件契約與解壓後冒煙測試；記錄合計 294 組、2977 passed、0 failed、25 ignored（部分 trace 測試在兩個步驟各計一次）。上述 wine 環境的失敗在 Windows 上均未出現。
 - **未驗證**：桌面視窗實際操作與任何遊戲內行為。
 
 ## 2026-11-15 Codex：環境來源與任務快速修正稽核
