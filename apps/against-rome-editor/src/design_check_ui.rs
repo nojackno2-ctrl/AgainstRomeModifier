@@ -993,6 +993,81 @@ impl EditorApp {
         map_issues
     }
 
+    /// 可快速修正的劇本問題（各自有專屬代碼）。
+    fn check_structured_scenario_issues(doc: &against_rome_scenario::ScenarioDocument) -> Vec<MapIssue> {
+        let mut issues = Self::check_terminal_repeat_issues(&doc.events);
+        issues.extend(Self::check_terminal_not_last_issues(&doc.events));
+        issues.extend(Self::check_missing_target_issues(doc));
+        issues.extend(Self::check_inverted_rect_issues(&doc.events));
+        issues.extend(Self::check_repeat_zero_delay_issues(&doc.events));
+        issues.extend(Self::check_diplomacy_same_team_issues(&doc.events));
+        issues
+    }
+
+    /// 劇本驗證遇到第一個錯誤就停止，因此驗證失敗時逐事件補列其餘錯誤，並判斷原始錯誤
+    /// 是否已由清單涵蓋。無法確認涵蓋時保留原始錯誤，寧可重複也不可遮蔽。
+    fn explain_scenario_failure(
+        doc: &against_rome_scenario::ScenarioDocument,
+        aliases: &[String],
+        failure: String,
+    ) -> (Vec<MapIssue>, Option<String>) {
+        // 專屬代碼與對應的事件診斷英文片段；已有專屬代碼者不重複列出。
+        const STRUCTURED: [(&str, &str); 7] = [
+            ("scenario-terminal-repeat", "cannot be set to repeat"),
+            ("scenario-terminal-not-last", "must be the last action"),
+            ("scenario-missing-target", "has no target object selected"),
+            ("scenario-missing-target", "missing or deleted target object"),
+            ("scenario-inverted-rect", "rectangle area is invalid"),
+            ("scenario-repeat-zero-delay", "Repeating event delay must be greater than 0"),
+            ("scenario-diplomacy-same-team", "diplomacy team cannot be the same"),
+        ];
+        // 模型驗證的籠統字串中，所有成因都會被逐事件診斷列出的項目。
+        // invalid unit、invalid move destination 等成因未完整涵蓋，因此不在此列。
+        const FULLY_DIAGNOSED: [&str; 8] = [
+            "invalid event",
+            "invalid message",
+            "invalid diplomacy",
+            "terminal action must be last and nonrepeating",
+            "unsupported action",
+            "invalid condition",
+            "invalid area",
+            "missing condition target",
+        ];
+        let mut issues = Self::check_structured_scenario_issues(doc);
+        let targets: Vec<_> = doc.spawns.iter().map(|s| (s.clone(), s.alias.clone())).collect();
+        let mut covered = false;
+        let mut generic = Vec::new();
+        for (idx, event) in doc.events.iter().enumerate() {
+            for diag in crate::scenario_ui::validate_event_diagnostics(event, &targets, aliases) {
+                if diag.level != crate::scenario_ui::DiagnosticLevel::Error {
+                    continue;
+                }
+                // 編輯器驗證的錯誤會原樣包含診斷文字與事件編號。
+                covered |= failure.contains(&format!("#{}「", idx + 1))
+                    && (failure.contains(&diag.zh) || failure.contains(&diag.en));
+                let structured = issues.iter().any(|issue| {
+                    issue.event_index == idx as i32
+                        && STRUCTURED.iter().any(|(code, text)| issue.code == *code && diag.en.contains(text))
+                });
+                if structured {
+                    continue;
+                }
+                let name = if event.name.trim().is_empty() { format!("Event #{}", idx + 1) } else { event.name.clone() };
+                let mut issue = MapIssue::new(
+                    MapIssueSeverity::Error,
+                    "scenario-event-invalid",
+                    format!("事件「{name}」（第 {} 項）無效：{}。", idx + 1, diag.zh),
+                    format!("Event '{name}' (#{}) is invalid: {}.", idx + 1, diag.en),
+                );
+                issue.event_index = idx as i32;
+                generic.push(issue);
+            }
+        }
+        issues.extend(generic);
+        covered |= !issues.is_empty() && FULLY_DIAGNOSED.iter().any(|text| failure.ends_with(text));
+        (issues, (!covered).then_some(failure))
+    }
+
     /// Pure (`&self`) computation of the report; used by the button and by tests.
     pub fn design_check_report(&self) -> DesignCheckReport {
         #[cfg(test)]
@@ -1002,18 +1077,10 @@ impl EditorApp {
             Err(e) => {
                 let path = self.loaded_map_path.clone().unwrap_or_default();
                 let doc = self.candidate_scenario_document(&path, &[]);
-                let mut issues = Self::check_terminal_repeat_issues(&doc.events);
-                issues.extend(Self::check_terminal_not_last_issues(&doc.events));
-                issues.extend(Self::check_missing_target_issues(&doc));
-                issues.extend(Self::check_inverted_rect_issues(&doc.events));
-                issues.extend(Self::check_repeat_zero_delay_issues(&doc.events));
-                issues.extend(Self::check_diplomacy_same_team_issues(&doc.events));
-                if !issues.is_empty() {
-                    return DesignCheckReport::Checked {
-                        map_issues: issues,
-                        preflight_error: None,
-                        design_issues: Vec::new(),
-                    };
+                let (map_issues, preflight_error) =
+                    Self::explain_scenario_failure(&doc, self.scenario.known_aliases(), e.clone());
+                if !map_issues.is_empty() {
+                    return DesignCheckReport::Checked { map_issues, preflight_error, design_issues: Vec::new() };
                 }
                 return DesignCheckReport::Unavailable(e);
             }
@@ -1023,92 +1090,28 @@ impl EditorApp {
         match self.candidate_diagnostics_with_pending_data(&path, &staged, true) {
             Err(e) => {
                 let doc = self.candidate_scenario_document(&path, &staged);
-                let mut issues = Self::check_terminal_repeat_issues(&doc.events);
-                issues.extend(Self::check_terminal_not_last_issues(&doc.events));
-                issues.extend(Self::check_missing_target_issues(&doc));
-                issues.extend(Self::check_inverted_rect_issues(&doc.events));
-                issues.extend(Self::check_repeat_zero_delay_issues(&doc.events));
-                issues.extend(Self::check_diplomacy_same_team_issues(&doc.events));
-                if !issues.is_empty() {
-                    return DesignCheckReport::Checked {
-                        map_issues: issues,
-                        preflight_error: None,
-                        design_issues: Vec::new(),
-                    };
+                let (map_issues, preflight_error) =
+                    Self::explain_scenario_failure(&doc, self.scenario.known_aliases(), e.clone());
+                if !map_issues.is_empty() {
+                    return DesignCheckReport::Checked { map_issues, preflight_error, design_issues: Vec::new() };
                 }
                 DesignCheckReport::Unavailable(e)
             }
             Ok(c) => {
-                let (mut preflight_error, design_issues) = match c.design {
-                    Ok(issues) => (None, issues),
-                    Err(e) => (Some(e), Vec::new()),
-                };
-                let mut map_issues = c.map_issues;
                 let doc = self.candidate_scenario_document(&path, &staged);
-                let repeat_issues = Self::check_terminal_repeat_issues(&doc.events);
-                if !repeat_issues.is_empty() {
-                    if let Some(ref err) = preflight_error {
-                        if err.contains("含勝利或失敗動作的事件不可設為週期重複")
-                            || err.contains("terminal action must be last and nonrepeating")
-                        {
-                            preflight_error = None;
-                        }
+                let mut map_issues = c.map_issues;
+                let (preflight_error, design_issues) = match c.design {
+                    Ok(issues) => {
+                        map_issues.extend(Self::check_structured_scenario_issues(&doc));
+                        (None, issues)
                     }
-                    map_issues.extend(repeat_issues);
-                }
-                let not_last_issues = Self::check_terminal_not_last_issues(&doc.events);
-                if !not_last_issues.is_empty() {
-                    if let Some(ref err) = preflight_error {
-                        if err.contains("勝利或失敗動作必須置於最後")
-                            || err.contains("terminal action must be last and nonrepeating")
-                        {
-                            preflight_error = None;
-                        }
+                    Err(e) => {
+                        let (issues, unexplained) =
+                            Self::explain_scenario_failure(&doc, self.scenario.known_aliases(), e);
+                        map_issues.extend(issues);
+                        (unexplained, Vec::new())
                     }
-                    map_issues.extend(not_last_issues);
-                }
-                let missing_target_issues = Self::check_missing_target_issues(&doc);
-                if !missing_target_issues.is_empty() {
-                    if let Some(ref err) = preflight_error {
-                        if err.contains("目標物件已刪除") || err.contains("missing condition target") {
-                            preflight_error = None;
-                        }
-                    }
-                    map_issues.extend(missing_target_issues);
-                }
-                let inverted_rect_issues = Self::check_inverted_rect_issues(&doc.events);
-                if !inverted_rect_issues.is_empty() {
-                    if let Some(ref err) = preflight_error {
-                        if err.contains("invalid area")
-                            || err.contains("區域條件座標範圍無效")
-                            || err.contains("Min <= Max")
-                        {
-                            preflight_error = None;
-                        }
-                    }
-                    map_issues.extend(inverted_rect_issues);
-                }
-                let repeat_zero_delay_issues = Self::check_repeat_zero_delay_issues(&doc.events);
-                if !repeat_zero_delay_issues.is_empty() {
-                    if let Some(ref err) = preflight_error {
-                        if err.contains("重複事件的延遲時間必須大於 0")
-                            || err.contains("Repeating event delay must be greater than 0")
-                            || err.contains("delay_seconds")
-                        {
-                            preflight_error = None;
-                        }
-                    }
-                    map_issues.extend(repeat_zero_delay_issues);
-                }
-                let diplomacy_same_team_issues = Self::check_diplomacy_same_team_issues(&doc.events);
-                if !diplomacy_same_team_issues.is_empty() {
-                    if let Some(ref err) = preflight_error {
-                        if err.contains("diplomacy") || err.contains("相同隊伍") {
-                            preflight_error = None;
-                        }
-                    }
-                    map_issues.extend(diplomacy_same_team_issues);
-                }
+                };
                 map_issues.extend(Self::check_team_no_presence_issues(&doc));
                 map_issues.extend(Self::check_starting_buildings_too_close_issues(&doc.spawns));
                 DesignCheckReport::Checked {
@@ -2792,6 +2795,113 @@ mod tests {
         assert!(app.scenario.document().events[0].repeat);
 
         let _ = std::fs::remove_dir_all(temp_dir);
+    }
+
+    /// 建立已載入劇本的空白地圖，並直接放入可能無效的事件（等同使用者編輯到一半）。
+    fn app_with_raw_events(tag: &str, events: Vec<against_rome_scenario::Event>) -> (EditorApp, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("arm_dc_{tag}_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("SCRIPT")).unwrap();
+        std::fs::write(dir.join(".arm_custom_map"), b"{}").unwrap();
+        std::fs::write(dir.join("SCRIPT/ak_level.bci"), against_rome_scenario::BciImage::idle().serialize()).unwrap();
+        let mut app = EditorApp::default();
+        app.set_loaded_map(dir.clone(), crate::TerrainSession::create_blank(5, 32)).unwrap();
+        app.scenario.load_session(&dir).unwrap();
+        let valid: Vec<_> = (0..events.len())
+            .map(|i| against_rome_scenario::Event {
+                name: format!("placeholder {i}"),
+                actions: vec![message("ok")],
+                ..Default::default()
+            })
+            .collect();
+        app.scenario.add_events(&valid).unwrap();
+        for (i, event) in events.into_iter().enumerate() {
+            app.scenario.replace_event(i, event).unwrap();
+        }
+        (app, dir)
+    }
+
+    fn message(text: &str) -> against_rome_scenario::Action {
+        against_rome_scenario::Action { kind: 0, text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn scenario_errors_do_not_hide_each_other() {
+        use against_rome_scenario::{Action, Event};
+        let victory = || Action { kind: 3, ..Default::default() };
+        let named = |name: &str, actions| Event { name: name.into(), actions, ..Default::default() };
+        let codes = |app: &EditorApp| {
+            let mut found: Vec<_> = report_rows(&app.design_check_report(), &[], AppLanguage::English)
+                .into_iter()
+                .filter(|r| r.severity == MapIssueSeverity::Error && r.code.starts_with("scenario-"))
+                .map(|r| (r.code, r.event_index))
+                .collect();
+            found.sort();
+            found
+        };
+        let repeat = Event { repeat: true, ..named("Repeat victory", vec![victory()]) };
+        let same_team = named("Same team", vec![Action { kind: 1, team: 2, other_team: 2, ..Default::default() }]);
+        let empty_message = named("Empty message", vec![message("")]);
+
+        // 兩個可快速修正的錯誤，任一順序都要同時列出。
+        for (events, a, b) in [
+            (vec![repeat.clone(), same_team.clone()], 0, 1),
+            (vec![same_team.clone(), repeat.clone()], 1, 0),
+        ] {
+            let (app, dir) = app_with_raw_events("two_structured", events);
+            let mut expected = vec![
+                ("scenario-terminal-repeat".to_string(), a),
+                ("scenario-diplomacy-same-team".to_string(), b),
+            ];
+            expected.sort();
+            assert_eq!(codes(&app), expected);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        // 沒有專屬代碼的錯誤不可被有專屬代碼的錯誤遮蔽，不論誰先被驗證到。
+        for (events, a, b) in [
+            (vec![repeat.clone(), empty_message.clone()], 0, 1),
+            (vec![empty_message.clone(), repeat.clone()], 1, 0),
+        ] {
+            let (app, dir) = app_with_raw_events("mixed", events);
+            let mut expected = vec![
+                ("scenario-terminal-repeat".to_string(), a),
+                ("scenario-event-invalid".to_string(), b),
+            ];
+            expected.sort();
+            assert_eq!(codes(&app), expected);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        // 同一事件的兩個錯誤，以及兩個都沒有專屬代碼的錯誤。
+        let both = Event { repeat: true, ..named("Both", vec![message(""), victory()]) };
+        let (app, dir) = app_with_raw_events("same_event", vec![both, empty_message]);
+        assert_eq!(codes(&app), vec![
+            ("scenario-event-invalid".to_string(), 0),
+            ("scenario-event-invalid".to_string(), 1),
+            ("scenario-terminal-repeat".to_string(), 0),
+        ]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unrelated_failure_is_kept_next_to_scenario_issues() {
+        let doc = against_rome_scenario::ScenarioDocument {
+            events: vec![against_rome_scenario::Event {
+                name: "Loop".into(),
+                repeat: true,
+                actions: vec![against_rome_scenario::Action { kind: 3, ..Default::default() }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let keep = |failure: &str| EditorApp::explain_scenario_failure(&doc, &[], failure.into()).1;
+        assert_eq!(keep("unknown starting object alias").as_deref(), Some("unknown starting object alias"));
+        assert!(keep("cannot read delay_seconds from diplomacy file").is_some());
+        assert!(keep("ScenarioSavePreflight: terminal action must be last and nonrepeating").is_none());
+        // 同一段文字若指向其他事件，不可視為已涵蓋。
+        let text = "含勝利或失敗動作的事件不可設為週期重複";
+        assert!(keep(&format!("Scenario: 劇本事件驗證失敗：事件 #1「Loop」：{text}")).is_none());
+        assert!(keep(&format!("Scenario: 劇本事件驗證失敗：事件 #2「Other」：{text}")).is_some());
     }
 
     #[test]

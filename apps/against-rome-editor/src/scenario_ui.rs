@@ -548,11 +548,12 @@ impl ScenarioUi {
             if self.events.replace_all(&current).is_ok() { self.record_event_commit(&before); }
         }
     }
+    /// 條件目標與顯示名稱；事件編輯器的下拉選單與瀏覽器搜尋共用同一份名稱。
     fn spawn_targets(&self) -> Vec<(Spawn, String)> {
         self.document
             .spawns
             .iter()
-            .map(|s| (s.clone(), s.alias.clone()))
+            .map(|s| (s.clone(), format!("{} / {}", s.alias, s.id)))
             .collect()
     }
     pub(crate) fn reveal_event(&mut self, index: usize) {
@@ -571,6 +572,23 @@ impl ScenarioUi {
     }
     fn clamp_selected(&mut self) {
         self.select_event(self.selected.min(self.document.events.len().saturating_sub(1)));
+    }
+    /// 復原／重做後讓選取跟隨同一事件，而非停留在同一索引。
+    /// 事件沒有持久 ID，因此以內容比對；內容相同的事件依出現順序對應。
+    /// 該事件被修改或移除（找不到對應）時保留原索引並限制在範圍內。
+    fn follow_selected(&mut self, previous: &[Event]) {
+        let events = &self.document.events;
+        if let Some(event) = previous.get(self.selected) {
+            let count = |list: &[Event]| list.iter().filter(|e| *e == event).count();
+            if events.get(self.selected) != Some(event) && count(events) >= count(previous) {
+                let nth = count(&previous[..self.selected]);
+                let target = events.iter().enumerate().filter(|(_, e)| *e == event).nth(nth).map(|(i, _)| i);
+                if let Some(index) = target {
+                    self.select_event(index);
+                }
+            }
+        }
+        self.clamp_selected();
     }
     fn refresh_graph_after_event_change(&mut self) {
         if !self.graph_ui.is_dirty() {
@@ -752,6 +770,7 @@ impl ScenarioUi {
     pub fn undo_events(&mut self) -> bool {
         self.pending_delete_event = None;
         self.sync_session();
+        let previous = self.document.events.clone();
         if !self.events.can_undo() {
             if let Some((document, camera, events, history)) = self.recovery_undo.take() {
                 self.recovery_redo = Some((self.document.clone(), self.camera.clone(), self.events.clone(), self.history.clone()));
@@ -759,7 +778,7 @@ impl ScenarioUi {
                 self.camera = camera;
                 self.events = events;
                 self.history = history;
-                self.clamp_selected();
+                self.follow_selected(&previous);
                 self.refresh_graph_after_event_change();
                 return true;
             }
@@ -768,7 +787,7 @@ impl ScenarioUi {
         if changed { self.history.undo(); }
         if changed {
             self.document.events = self.events.capture();
-            self.clamp_selected();
+            self.follow_selected(&previous);
             self.refresh_graph_after_event_change();
         }
         changed
@@ -776,19 +795,20 @@ impl ScenarioUi {
     pub fn redo_events(&mut self) -> bool {
         self.pending_delete_event = None;
         self.sync_session();
+        let previous = self.document.events.clone();
         if let Some((document, camera, events, history)) = self.recovery_redo.take() {
             self.recovery_undo = Some((self.document.clone(), self.camera.clone(), self.events.clone(), self.history.clone()));
             self.document = document; self.camera = camera;
             self.events = events;
             self.history = history;
-            self.clamp_selected();
+            self.follow_selected(&previous);
             self.refresh_graph_after_event_change(); return true;
         }
         let changed = self.events.redo();
         if changed { self.history.redo(); }
         if changed {
             self.document.events = self.events.capture();
-            self.clamp_selected();
+            self.follow_selected(&previous);
             self.refresh_graph_after_event_change();
         }
         changed
@@ -2161,12 +2181,7 @@ impl ScenarioUi {
                             ui.add(egui::DragValue::new(&mut self.template_to).clamp_range(-1..=15));
                         });
                         self.show_event_browser(ui);
-                        let targets: Vec<_> = self
-                            .document
-                            .spawns
-                            .iter()
-                            .map(|s| (s.clone(), format!("{} / {}", s.alias, s.id)))
-                            .collect();
+                        let targets = self.spawn_targets();
                         if let Some(current) = self.document.events.get(self.selected) {
                             let mut edited = current.clone();
                             let mut pick = None;
@@ -2726,6 +2741,12 @@ pub(crate) fn validate_event_diagnostics(
 
     for (i, c) in event.conditions.iter().enumerate() {
         let num = i + 1;
+        if !(0..=2).contains(&c.kind) {
+            diags.push(EventDiagnostic::error(
+                format!("條件 #{num} 不支援的條件種類 ({})", c.kind),
+                format!("Condition #{num} unsupported condition kind ({})", c.kind),
+            ));
+        }
         if c.target_id.is_nil() {
             diags.push(EventDiagnostic::error(
                 format!("條件 #{num} 尚未選擇目標物件"),
@@ -3120,6 +3141,52 @@ mod tests {
             assert_eq!(ui.history_token(), *token);
         }
         assert!(ui.take_history_receipts().is_empty());
+    }
+
+    #[test]
+    fn undo_redo_keeps_selected_event_after_reorder_insert_and_delete() {
+        let mut ui = ScenarioUi::default();
+        ui.document.events = ["A", "B", "C"].map(ev).to_vec();
+        ui.events = ScenarioEventSession::with_events(ui.document.events.clone());
+        let name = |ui: &ScenarioUi| ui.document.events[ui.selected].name.clone();
+
+        // 重新排序：選取跟著移動後的事件。
+        assert_eq!(ui.move_event(0, 1).unwrap(), Some(1));
+        assert_eq!(name(&ui), "A");
+        assert!(ui.undo_events());
+        assert_eq!((ui.selected, name(&ui)), (0, "A".into()));
+        assert!(ui.redo_events());
+        assert_eq!((ui.selected, name(&ui)), (1, "A".into()));
+
+        // 復原前改選其他事件，也不可跳到別的事件。
+        ui.selected = 0;
+        assert_eq!(name(&ui), "B");
+        assert!(ui.undo_events());
+        assert_eq!((ui.selected, name(&ui)), (1, "B".into()));
+
+        // 前方事件刪除後復原。
+        ui.remove_event(0).unwrap();
+        ui.selected = 1;
+        assert_eq!(name(&ui), "C");
+        assert!(ui.undo_events());
+        assert_eq!(name(&ui), "C");
+        assert!(ui.redo_events());
+        assert_eq!(name(&ui), "C");
+
+        // 就地修改沒有相同內容可比對，維持原索引；內容相同的另一事件不可搶走選取。
+        let mut edited = ui.document.events[0].clone();
+        edited.name = "C".into();
+        ui.selected = 0;
+        ui.replace_event(0, edited).unwrap();
+        assert!(ui.undo_events());
+        assert_eq!((ui.selected, name(&ui)), (0, "B".into()));
+        assert!(ui.redo_events());
+        assert_eq!(ui.selected, 0);
+
+        // 被選取的事件因復原而消失時限制在範圍內。
+        ui.selected = ui.add_events(&[shadow_event("tail")]).unwrap();
+        assert!(ui.undo_events());
+        assert_eq!(ui.selected, ui.document.events.len() - 1);
     }
 
     #[test]
@@ -3645,12 +3712,7 @@ mod tests {
         fs::remove_dir_all(p).unwrap();
     }
     fn scratch() -> PathBuf {
-        let p = std::env::temp_dir().join(format!(
-            "arm-scenario-ui-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        fs::create_dir(&p).unwrap();
-        p
+        crate::scenario_ui::temp_fixture::dir("arm-scenario-ui")
     }
     fn source() -> PathBuf {
         let p = scratch();
@@ -5217,6 +5279,41 @@ mod tests {
     }
 
     #[test]
+    fn event_browser_search_matches_target_name_shown_in_editor() {
+        let target = Spawn { id: uuid::Uuid::from_u128(0xABCD), alias: "ROM_LEGION".into(), ..Default::default() };
+        let mut hit = ev("Hit");
+        hit.conditions.push(Condition { target_id: target.id, ..Default::default() });
+        let mut ui = ScenarioUi::default();
+        ui.document.spawns = vec![target.clone()];
+        ui.document.events = vec![ev("Miss"), hit];
+        ui.events = ScenarioEventSession::with_events(ui.document.events.clone());
+
+        // 使用者會直接輸入下拉選單上看到的完整名稱。
+        let shown = ui.spawn_targets()[0].1.clone();
+        assert_eq!(shown, format!("ROM_LEGION / {}", target.id));
+        for query in [shown.as_str(), "rom_leg", "Hit"] {
+            ui.browser.search = query.into();
+            let ctx = egui::Context::default();
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(3000.0, 3000.0))),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |panel| ui.show_event_browser(panel));
+                });
+                texts = output.shapes.iter().filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                }).collect();
+            }
+            let count = tl(ui.english, "顯示 1 / 2", "1 of 2 events");
+            assert!(texts.iter().any(|t| t.contains(count)), "{query}: {texts:?}");
+        }
+    }
+
+    #[test]
     fn event_browser_issues_only_filter() {
         let spawn_id = uuid::Uuid::new_v4();
         let targets = vec![(
@@ -5373,4 +5470,9 @@ fn alias_combo(ui: &mut egui::Ui, alias: &mut String, names: &[String], en: bool
                 ui.selectable_value(alias, name.clone(), name);
             }
         });
+}
+
+#[cfg(test)]
+mod temp_fixture {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/temp_unique.rs"));
 }

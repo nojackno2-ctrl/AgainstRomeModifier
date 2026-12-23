@@ -567,8 +567,7 @@ fn animation_retrieval_and_safe_fallback() {
 
 #[test]
 fn open_reads_mock_game_directory_and_returns_none_when_incomplete() {
-    let temp_dir = std::env::temp_dir().join(format!("arm-test-catalog-{}", uuid_simple()));
-    let _ = std::fs::remove_dir_all(&temp_dir);
+    let temp_dir = temp_fixture::dir("arm-test-catalog");
 
     assert!(NativeSpriteCatalog::open(&temp_dir).is_none());
 
@@ -625,15 +624,6 @@ fn create_zip_file(path: &std::path::Path, entry_name: &str, content: &[u8]) {
     zip.finish().unwrap();
 }
 
-fn uuid_simple() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    format!("{:032x}", nanos)
-}
-
 #[test]
 fn alr_saved_linear_frame_includes_animation_and_direction_and_ignores_angle() {
     let catalog = make_test_catalog();
@@ -688,3 +678,7 @@ fn definition_lookup_is_case_and_whitespace_insensitive() {
     assert!(catalog.try_get_definition("NonExistent").is_none());
 }
 
+#[cfg(test)]
+mod temp_fixture {
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/temp_unique.rs"));
+}

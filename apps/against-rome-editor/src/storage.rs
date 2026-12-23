@@ -546,10 +546,8 @@ mod tests {
         assert!(is_forbidden_install_path(Path::new(
             "D:/Games/Against Rome/MAPS/ENDL_005"
         )));
-        // Genuine marker-backed ENDL_005 in Program Files is permitted!
-        assert!(!is_forbidden_install_path(Path::new(
-            "C:/Program Files (x86)/Against Rome/MAPS/ENDL_005"
-        )));
+        // 標記檔放行的情境由 guard_permits_marker_backed_custom_map_in_synthetic_installs
+        // 以合成安裝目錄驗證；此處不可依賴測試機是否真的安裝了遊戲。
         // With staged marker override during creation, any ENDL_005..999 is allowed!
         assert!(!is_forbidden_install_path_opt(
             Path::new("C:/Program Files (x86)/Against Rome/MAPS/ENDL_998"),
@@ -572,31 +570,34 @@ mod tests {
 
     #[test]
     fn guard_permits_marker_backed_custom_map_in_synthetic_installs() {
-        let d = Dir::new();
-        let game = d.0.join("Games").join("Against Rome");
-        let maps = game.join("MAPS");
-        let custom_map = maps.join("ENDL_005");
-        let retail_map = maps.join("ENDL_001");
-        let tutor_map = maps.join("TUTOR_01");
-        fs::create_dir_all(&custom_map).unwrap();
-        fs::create_dir_all(&retail_map).unwrap();
-        fs::create_dir_all(&tutor_map).unwrap();
+        // 一般安裝位置與 Program Files 皆須套用相同的標記檔規則。
+        for parent in ["Games", "Program Files (x86)"] {
+            let d = Dir::new();
+            let game = d.0.join(parent).join("Against Rome");
+            let maps = game.join("MAPS");
+            let custom_map = maps.join("ENDL_005");
+            let retail_map = maps.join("ENDL_001");
+            let tutor_map = maps.join("TUTOR_01");
+            fs::create_dir_all(&custom_map).unwrap();
+            fs::create_dir_all(&retail_map).unwrap();
+            fs::create_dir_all(&tutor_map).unwrap();
 
-        // 1. Without marker, custom_map is forbidden
-        assert!(is_forbidden_install_path(&custom_map));
+            // 1. Without marker, custom_map is forbidden
+            assert!(is_forbidden_install_path(&custom_map));
 
-        // 2. Add .arm_custom_map marker to ENDL_005
-        fs::write(custom_map.join(".arm_custom_map"), b"{}").unwrap();
-        assert!(!is_forbidden_install_path(&custom_map));
-        assert!(!is_forbidden_install_path(&custom_map.join("boden.bmp")));
+            // 2. Add .arm_custom_map marker to ENDL_005
+            fs::write(custom_map.join(".arm_custom_map"), b"{}").unwrap();
+            assert!(!is_forbidden_install_path(&custom_map));
+            assert!(!is_forbidden_install_path(&custom_map.join("boden.bmp")));
 
-        // 3. Retail maps are forbidden even if someone created .arm_custom_map in them
-        fs::write(retail_map.join(".arm_custom_map"), b"{}").unwrap();
-        assert!(is_forbidden_install_path(&retail_map));
-        assert!(is_forbidden_install_path(&retail_map.join("boden.bmp")));
+            // 3. Retail maps are forbidden even if someone created .arm_custom_map in them
+            fs::write(retail_map.join(".arm_custom_map"), b"{}").unwrap();
+            assert!(is_forbidden_install_path(&retail_map));
+            assert!(is_forbidden_install_path(&retail_map.join("boden.bmp")));
 
-        fs::write(tutor_map.join(".arm_custom_map"), b"{}").unwrap();
-        assert!(is_forbidden_install_path(&tutor_map));
+            fs::write(tutor_map.join(".arm_custom_map"), b"{}").unwrap();
+            assert!(is_forbidden_install_path(&tutor_map));
+        }
     }
     #[test]
     fn second_publish_failure_rollback_retry_preserves_backup() {
